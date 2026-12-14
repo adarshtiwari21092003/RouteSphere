@@ -9,7 +9,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { prisma } from "./lib/prisma";
-import { Prisma, UserRole } from "@prisma/client";
+import { Prisma, UserRole, ShipmentStatus } from "@prisma/client";
 
 const app = express();
 const port = Number(process.env.PORT || process.env.API_PORT || 4000);
@@ -59,6 +59,10 @@ const loginSchema = z.object({
   password: z.string().min(1).max(72),
 });
 
+const updateShipmentStatusSchema = z.object({
+  status: z.nativeEnum(ShipmentStatus),
+  description: z.string().trim().max(500).optional(),
+});
 const createShipmentSchema = z.object({
   origin: z.string().trim().min(2).max(150).default("Origin pending"),
   destination: z.string().trim().min(2).max(150),
@@ -352,6 +356,124 @@ app.post(
   }
 );
 
+// Shipment lifecycle: controlled status transitions with atomic event history.
+const allowedTransitions: Record<ShipmentStatus, ShipmentStatus[]> = {
+  [ShipmentStatus.CREATED]: [ShipmentStatus.PICKED_UP, ShipmentStatus.CANCELLED],
+  [ShipmentStatus.PICKED_UP]: [ShipmentStatus.IN_TRANSIT, ShipmentStatus.DELAYED],
+  [ShipmentStatus.IN_TRANSIT]: [ShipmentStatus.OUT_FOR_DELIVERY, ShipmentStatus.DELAYED],
+  [ShipmentStatus.OUT_FOR_DELIVERY]: [ShipmentStatus.DELIVERED, ShipmentStatus.DELAYED],
+  [ShipmentStatus.DELAYED]: [ShipmentStatus.IN_TRANSIT, ShipmentStatus.OUT_FOR_DELIVERY, ShipmentStatus.CANCELLED],
+  [ShipmentStatus.DELIVERED]: [],
+  [ShipmentStatus.CANCELLED]: [],
+};
+
+app.patch(
+  "/api/v1/shipments/:trackingNumber/status",
+  requireAuth,
+  allowRoles(UserRole.ADMIN, UserRole.DISPATCHER, UserRole.DRIVER),
+  async (req, res) => {
+    const parsed = updateShipmentStatusSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid shipment status",
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const user = res.locals.authUser as SafeUser;
+    const nextStatus = parsed.data.status;
+
+    try {
+      const updated = await prisma.$transaction(async (tx) => {
+        const current = await tx.shipment.findUnique({
+          where: { trackingNumber: req.params.trackingNumber },
+        });
+
+        if (!current) {
+          throw new Error("SHIPMENT_NOT_FOUND");
+        }
+
+        if (!allowedTransitions[current.status].includes(nextStatus)) {
+          throw new Error("INVALID_STATUS_TRANSITION");
+        }
+
+        // Drivers may only record operational delivery progress.
+        if (
+          user.role === UserRole.DRIVER &&
+          !(
+            [
+              ShipmentStatus.PICKED_UP,
+              ShipmentStatus.IN_TRANSIT,
+              ShipmentStatus.OUT_FOR_DELIVERY,
+              ShipmentStatus.DELIVERED,
+            ] as ShipmentStatus[]
+          ).includes(nextStatus)
+        ) {
+          throw new Error("DRIVER_STATUS_FORBIDDEN");
+        }
+
+        const result = await tx.shipment.update({
+          where: { id: current.id },
+          data: {
+            status: nextStatus,
+            actualDelivery:
+              nextStatus === ShipmentStatus.DELIVERED
+                ? new Date()
+                : undefined,
+            events: {
+              create: {
+                actorId: user.id,
+                eventType: `STATUS_${nextStatus}`,
+                description:
+                  parsed.data.description ||
+                  `Shipment status changed from ${current.status} to ${nextStatus}`,
+              },
+            },
+          },
+          include: {
+            events: {
+              orderBy: { recordedAt: "desc" },
+            },
+          },
+        });
+
+        return result;
+      });
+
+      return res.json({
+        message: "Shipment status updated successfully",
+        shipment: {
+          ...updated,
+          id: updated.trackingNumber,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Error) {
+        if (error.message === "SHIPMENT_NOT_FOUND") {
+          return res.status(404).json({ error: "Shipment not found" });
+        }
+
+        if (error.message === "INVALID_STATUS_TRANSITION") {
+          return res.status(409).json({
+            error: "This shipment status transition is not allowed",
+          });
+        }
+
+        if (error.message === "DRIVER_STATUS_FORBIDDEN") {
+          return res.status(403).json({
+            error: "Drivers cannot perform this status transition",
+          });
+        }
+      }
+
+      console.error("[SHIPMENT_STATUS_ERROR]", error);
+      return res.status(500).json({
+        error: "Unable to update shipment status",
+      });
+    }
+  }
+);
 // Public tracking by tracking number
 app.get("/api/v1/shipments/:trackingNumber", async (req, res) => {
   try {
