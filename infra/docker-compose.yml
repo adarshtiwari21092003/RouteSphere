@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: routesphere
+      POSTGRES_PASSWORD: routesphere_dev
+      POSTGRES_DB: routesphere
+    ports: ["5437:5432"]
+    volumes: [routesphere_postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U routesphere -d routesphere"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    ports: ["6382:6379"]
+    volumes: [routesphere_redis:/data]
+volumes:
+  routesphere_postgres:
+  routesphere_redis:

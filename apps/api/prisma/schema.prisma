@@ -1,0 +1,78 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  DISPATCHER
+  DRIVER
+  CUSTOMER
+}
+
+enum ShipmentStatus {
+  CREATED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  DELAYED
+  CANCELLED
+}
+
+model User {
+  id               String   @id @default(cuid())
+  name             String
+  email            String   @unique
+  passwordHash     String
+  role             UserRole @default(CUSTOMER)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  createdShipments Shipment[]      @relation("ShipmentCreator")
+  trackingEvents   ShipmentEvent[]
+}
+
+model Shipment {
+  id                String         @id @default(cuid())
+  trackingNumber    String         @unique
+  origin            String
+  destination       String
+  recipientName     String?
+  recipientPhone    String?
+  status            ShipmentStatus @default(CREATED)
+  estimatedDelivery DateTime?
+  actualDelivery    DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  createdById String?
+  createdBy   User? @relation("ShipmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  events      ShipmentEvent[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model ShipmentEvent {
+  id              String   @id @default(cuid())
+  shipmentId      String
+  actorId         String?
+  eventType       String
+  description     String?
+  latitude        Float?
+  longitude       Float?
+  externalEventId String?  @unique
+  metadata        Json?
+  recordedAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  actor    User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([shipmentId, recordedAt])
+}

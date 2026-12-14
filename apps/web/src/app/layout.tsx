@@ -1,0 +1,1 @@
+import "./globals.css"; export const metadata={title:"RouteSphere | Logistics Command Center",description:"Fleet and delivery operations"}; export default function RootLayout({children}:{children:React.ReactNode}){return <html lang="en"><body>{children}</body></html>}

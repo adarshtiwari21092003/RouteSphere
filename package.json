@@ -1,0 +1,1 @@
+{"name":"routesphere","private":true,"workspaces":["apps/web","apps/api"],"scripts":{"dev":"concurrently \"npm run dev -w @routesphere/api\" \"npm run dev -w @routesphere/web\"","build":"npm run build -w @routesphere/api && npm run build -w @routesphere/web"},"devDependencies":{"concurrently":"^9.1.2"}}
