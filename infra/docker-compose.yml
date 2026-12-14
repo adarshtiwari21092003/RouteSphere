@@ -1,21 +1,89 @@
 services:
   postgres:
     image: postgres:16-alpine
+    container_name: routesphere-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: routesphere
       POSTGRES_PASSWORD: routesphere_dev
       POSTGRES_DB: routesphere
-    ports: ["5437:5432"]
-    volumes: [routesphere_postgres:/var/lib/postgresql/data]
+    ports:
+      - "5437:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U routesphere -d routesphere"]
+      test: ["CMD-SHELL", "pg_isready -U routesphere -d routesphere"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
+
   redis:
     image: redis:7-alpine
-    ports: ["6382:6379"]
-    volumes: [routesphere_redis:/data]
+    container_name: routesphere-redis
+    restart: unless-stopped
+    ports:
+      - "6382:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: routesphere-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: ${DATABASE_URL:-postgresql://routesphere:routesphere_dev@postgres:5432/routesphere?schema=public}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-routesphere-local-only-change-this-secret-32chars}
+      WEB_ORIGIN: http://localhost:3003
+    ports:
+      - "4001:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4001
+    container_name: routesphere-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "3003:3000"
+    depends_on:
+      - api
+
+  tracking:
+    build:
+      context: ..
+      dockerfile: services/tracking/Dockerfile
+    container_name: routesphere-tracking
+    restart: unless-stopped
+    ports:
+      - "8006:8000"
+
+  route-optimizer:
+    build:
+      context: ..
+      dockerfile: services/route-optimizer/Dockerfile
+    container_name: routesphere-optimizer
+    restart: unless-stopped
+    ports:
+      - "8005:8000"
+
 volumes:
-  routesphere_postgres:
-  routesphere_redis:
+  postgres_data:
+  redis_data:

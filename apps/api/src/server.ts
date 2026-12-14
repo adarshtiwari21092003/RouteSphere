@@ -12,7 +12,7 @@ import { prisma } from "./lib/prisma";
 import { Prisma, UserRole } from "@prisma/client";
 
 const app = express();
-const port = Number(process.env.API_PORT || 4000);
+const port = Number(process.env.PORT || process.env.API_PORT || 4000);
 
 const JWT_SECRET = process.env.JWT_ACCESS_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) {

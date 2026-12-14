@@ -16,3 +16,4 @@ coverage/
 
 *backup*
 *.backup*
+.neon
